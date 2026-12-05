@@ -7,8 +7,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 
   <title>Slurm Cluster usage tips for quick debug and testing | Senthilkumar Gopal
-</title>
-  <link rel="canonical" href="https://sengopal.me/posts/slurm-cluster-usage-tips-for-quick-debug-and-testing.html">
+</title>  <link rel="canonical" href="https://sengopal.me/posts/slurm-cluster-usage-tips-for-quick-debug-and-testing">
 
     <link rel="apple-touch-icon" href="https://sengopal.me/apple-touch-icon.png" sizes="180x180">
     <link rel="icon" type="image/png" href="https://sengopal.me/favicon-32x32.png" sizes="32x32">
@@ -85,7 +84,7 @@
             </li>
             <li class="list-inline-item">
                 <i class="fas fa-folder-open"></i>
-                <a href="https://sengopal.me/category/systems">Systems</a>
+                <a href="https://sengopal.me/category/systems.html">Systems</a>
             </li>
         </ul>
     </header>
@@ -95,6 +94,7 @@
 <ul>
 <li><a href="#caution-with-salloc" id="toc-caution-with-salloc">Caution
 with <code>salloc</code></a></li>
+<li><a href="#accounts-and-fair-share" id="toc-accounts-and-fair-share">Accounts and fair share</a></li>
 </ul>
 </nav>
     </div>
@@ -147,6 +147,24 @@ is to create a batch script that performs all setup steps and then
 blocks by running <code>/bin/bash</code>. This allows you to SSH or
 <code>srun</code> into the node and continue your work interactively
 without leaving stray processes.</p>
+<h3 id="accounts-and-fair-share">Accounts and fair share</h3>
+<p>Jobs are charged to a Slurm account, given with <code>-A</code>. The
+accounts, partitions and QOS levels a user may submit to are listed
+by:</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a aria-hidden="true" href="#cb1-1" tabindex="-1"></a><span class="ex">sacctmgr</span> show assoc user=<span class="va">$USER</span> format=Account%40,Partition%30,QOS%40</span></code></pre></div>
+<p>When jobs wait in the queue, <code>sshare</code> shows whether the
+cause is the user’s own recent usage or general load on the cluster:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a aria-hidden="true" href="#cb2-1" tabindex="-1"></a><span class="ex">sshare</span> <span class="at">-U</span> <span class="at">-u</span> <span class="va">$USER</span> <span class="at">-l</span> <span class="at">-o</span> Account%40,User,RawShares,NormShares,RawUsage,EffectvUsage,LevelFS,FairShare</span></code></pre></div>
+<p><code>NormShares</code> is the user’s share of the account’s
+allocation, and <code>EffectvUsage</code> is the user’s share of its
+recent usage. Under the <a href="https://slurm.schedmd.com/fair_tree.html">Fair Tree algorithm</a>,
+<code>LevelFS</code> is the share divided by the usage, both normalized
+among the user’s siblings in the account tree, and it is infinite for a
+user with no recent usage. A value below 1 means the user has used more
+than their share, and the scheduler lowers the priority of their jobs. A
+value above 1 with jobs still pending means the cluster is busy.
+<code>FairShare</code> is the resulting priority factor, between 0 and
+1.</p>
     </div>
     <hr/>
     <p>If you found this useful, please cite this post using</p>
@@ -173,11 +191,11 @@ without leaving stray processes.</p>
 <div class="text-center">
     <ul class="list-inline mb-2">
         <li class="list-inline-item"><a href="https://sengopal.me/archives">Archives</a></li>
-        <li class="list-inline-item"><a href="https://sengopal.me/category/llm-inference">LLM-Inference</a></li>
-        <li class="list-inline-item"><a href="https://sengopal.me/category/machine-learning">Machine-Learning</a></li>
-        <li class="list-inline-item"><a href="https://sengopal.me/category/math">Math</a></li>
-        <li class="list-inline-item"><a href="https://sengopal.me/category/neuron">Neuron</a></li>
-        <li class="list-inline-item"><a href="https://sengopal.me/category/systems">Systems</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/llm-inference.html">LLM-Inference</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/machine-learning.html">Machine-Learning</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/math.html">Math</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/neuron.html">Neuron</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/systems.html">Systems</a></li>
         <li class="list-inline-item"><a class="fas fa-rss footer-rss" href="https://sengopal.me/feeds/all.atom.xml" title="RSS feed"></a></li>
     </ul>
     <div><small class="text-muted">Views are my own, not my employer.</small></div>

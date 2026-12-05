@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <!-- Required meta tags -->
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+
+  <title>Running Containers on Slurm with Enroot and Pyxis | Senthilkumar Gopal
+</title>  <link rel="canonical" href="https://sengopal.me/posts/running-containers-on-slurm-with-enroot-and-pyxis">
+
+    <link rel="apple-touch-icon" href="https://sengopal.me/apple-touch-icon.png" sizes="180x180">
+    <link rel="icon" type="image/png" href="https://sengopal.me/favicon-32x32.png" sizes="32x32">
+    <link rel="icon" type="image/png" href="https://sengopal.me/favicon-16x16.png" sizes="16x16">
+    <link rel="manifest" href="https://sengopal.me/manifest.json">
+    <meta name="theme-color" content="#333333">
+
+  <link rel="stylesheet" href="https://sengopal.me/theme/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://sengopal.me/theme/css/all.min.css">
+  <link rel="stylesheet" href="https://sengopal.me/theme/css/pygments/default.min.css">
+  <link rel="stylesheet" href="https://sengopal.me/theme/css/theme.css">
+  <link rel="stylesheet" href="https://sengopal.me/extras/css/skylighting-solarized-theme.css">
+  <link rel="stylesheet" href="https://sengopal.me/extras/css/custom.css">
+
+  <link rel="alternate" type="application/atom+xml" title="Full Atom Feed"
+        href="https://sengopal.me/feeds/all.atom.xml">
+  <link rel="alternate" type="application/atom+xml" title="Categories Atom Feed"
+        href="https://sengopal.me/feeds/systems.atom.xml">
+<meta name="description" content="How Enroot turns a Docker image into a SquashFS file and an unprivileged sandbox, how the Pyxis plugin runs Slurm job steps inside it, and the ways teams build and share the images.">
+
+<script>
+    MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        processEnvironments: true
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre'],
+      }
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js" async></script>
+
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-27Z9TN38F1"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-27Z9TN38F1');
+  </script>
+</head>
+
+<body>
+  <header class="header">
+    <div class="container">
+<div class="d-flex flex-wrap justify-content-between align-items-baseline">
+  <h1 class="title"><a href="https://sengopal.me/">Senthilkumar Gopal</a></h1>
+    <ul class="list-inline social mb-0">
+        <li class="list-inline-item"><a class="fab fa-github" href="https://github.com/sengopal" target="_blank"></a></li>
+        <li class="list-inline-item"><a class="fab fa-google-scholar" href="https://scholar.google.com/citations?user=bs8WraEAAAAJ&hl=en" target="_blank"></a></li>
+        <li class="list-inline-item"><a class="fab fa-twitter" href="https://twitter.com/@sengopal" target="_blank"></a></li>
+        <li class="list-inline-item"><a class="fab fa-linkedin" href="https://www.linkedin.com/in/senthilkumargopal" target="_blank"></a></li>
+    </ul>
+</div>
+  <ul class="list-inline">
+        <li class="list-inline-item"><a href="https://sengopal.me/pages/about.html">About me</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/pages/publications.html">Publications</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/pages/software.html">Software</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/pages/talks.html">Talks</a></li>
+  </ul>
+    </div>
+  </header>
+
+  <div class="main">
+    <div class="container">
+<article class="article">
+    <header>
+        <ul class="list-inline">
+            <li class="list-inline-item text-muted" title="2026-12-02T00:00:00-08:00">
+                <i class="fas fa-clock"></i>
+                Wed 02 December 2026
+            </li>
+            <li class="list-inline-item">
+                <i class="fas fa-folder-open"></i>
+                <a href="https://sengopal.me/category/systems.html">Systems</a>
+            </li>
+        </ul>
+    </header>
+    <h1>Running Containers on Slurm with Enroot and Pyxis</h1>
+    <div class="hidden-xs hidden-sm">
+        <nav class="toc" role="doc-toc">
+<ul>
+<li><a href="#enroot" id="toc-enroot">Enroot</a>
+<ul>
+<li><a href="#image-references" id="toc-image-references">Image
+references</a></li>
+</ul></li>
+<li><a href="#pyxis" id="toc-pyxis">Pyxis</a></li>
+<li><a href="#squashfs-files-and-job-start-time" id="toc-squashfs-files-and-job-start-time">SquashFS files and job start
+time</a></li>
+<li><a href="#how-teams-build-and-share-images" id="toc-how-teams-build-and-share-images">How teams build and share
+images</a></li>
+<li><a href="#references" id="toc-references">References</a></li>
+</ul>
+</nav>
+    </div>
+    <div class="content">
+        <p>Many GPU clusters that run Slurm use two NVIDIA tools to run
+containerized jobs. <a href="https://github.com/NVIDIA/enroot">Enroot</a> imports a Docker
+image from a registry, converts it to a SquashFS file and starts an
+unprivileged sandbox from that file. <a href="https://github.com/NVIDIA/pyxis">Pyxis</a> is a Slurm plugin that
+does these steps for each job step, so a single <code>srun</code> option
+runs a command inside an image:</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a aria-hidden="true" href="#cb1-1" tabindex="-1"></a><span class="ex">srun</span> <span class="at">--container-image</span><span class="op">=</span>nvcr.io/nvidia/pytorch:26.03-py3 python <span class="at">-c</span> <span class="st">"import torch; print(torch.__version__)"</span></span></code></pre></div>
+<p>This workflow differs from the two that most users bring to a
+cluster. Academic users tend to work on bare metal, with environment
+modules (Lmod) and conda environments, or with Apptainer (formerly
+Singularity) images. Software developers tend to use Docker, building
+and testing images locally and deploying them to Kubernetes. Enroot and
+Pyxis take Docker images as input but run them without a daemon, without
+root and with little isolation. The SquashFS files they produce are
+managed by hand, and where they live affects how fast a job starts.</p>
+<h2 id="enroot">Enroot</h2>
+<p>The <a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/README.md">Enroot
+README</a> describes the tool as “an enhanced unprivileged
+<code>chroot(1)</code>”. It uses the same kernel namespaces as other
+container runtimes, but by default it creates only a user namespace and
+a mount namespace. PID, network, IPC and UTS namespaces are optional
+<code>ENROOT_UNSHARE_*</code> settings. A process inside an Enroot
+container sees the host’s network interfaces, processes and devices.
+Only the root filesystem is separate. On an HPC cluster this is usually
+the intent. A multi-node job needs the host’s InfiniBand or RoCE devices
+and its shared filesystems, and the extra isolation of a Docker
+container would get in the way of both.</p>
+<p>Enroot works in three steps:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a aria-hidden="true" href="#cb2-1" tabindex="-1"></a><span class="ex">enroot</span> import <span class="at">-o</span> /path/to/nemo.sqsh docker://nvcr.io/nvidia/nemo:25.01</span>
+<span id="cb2-2"><a aria-hidden="true" href="#cb2-2" tabindex="-1"></a><span class="ex">enroot</span> create <span class="at">--name</span> nemo /path/to/nemo.sqsh</span>
+<span id="cb2-3"><a aria-hidden="true" href="#cb2-3" tabindex="-1"></a><span class="ex">enroot</span> start nemo python <span class="at">-c</span> <span class="st">"import nemo"</span></span></code></pre></div>
+<p><code>import</code> downloads the image layers from the registry and
+writes a single SquashFS file, a compressed read-only filesystem image.
+Without <code>-o</code>, the file is named after the image, for example
+<code>nvidia+nemo+25.01.sqsh</code>. <code>create</code> unpacks the
+SquashFS file into a root filesystem under
+<code>$ENROOT_DATA_PATH</code>, and <code>start</code> runs a command
+with that root filesystem. Registry credentials go in
+<code>$ENROOT_CONFIG_PATH/.credentials</code> in netrc format. For NGC,
+the <a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/doc/cmd/import.md">import
+documentation</a> lists two entries, one for <code>nvcr.io</code> and
+one for <code>authn.nvidia.com</code>.</p>
+<h3 id="image-references">Image references</h3>
+<p>Before version 4.0.0, released in October 2025, Enroot required a
+<code>#</code> between the registry and the image name:
+<code>docker://nvcr.io#nvidia/nemo:25.01</code>. A reference without the
+<code>#</code>, such as <code>docker://nvcr.io/nvidia/nemo:25.01</code>,
+was read as an image on Docker Hub. Since 4.0.0, Enroot treats the first
+component of the path as a registry when it contains a dot or a colon,
+so Docker-style references work as well. Clusters with an older Enroot
+still need the <code>#</code> form. In an <code>sbatch</code> script,
+the <code>#</code> has to be escaped as <code>\#</code> inside an
+<code>#SBATCH</code> line, because Slurm reads an unescaped
+<code>#</code> as the start of a comment.</p>
+<h2 id="pyxis">Pyxis</h2>
+<p>Pyxis is a <a href="https://slurm.schedmd.com/spank.html">SPANK</a>
+plugin. It adds <code>--container-*</code> options to <code>srun</code>,
+<code>salloc</code> and <code>sbatch</code>, and on each node it calls
+Enroot to import, create and start the container before the task runs.
+An interactive shell inside a CUDA image on one node with four GPUs:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a aria-hidden="true" href="#cb3-1" tabindex="-1"></a><span class="ex">srun</span> <span class="at">-A</span> <span class="op">&lt;</span>account<span class="op">&gt;</span> -p batch <span class="at">-N1</span> <span class="at">--gpus</span><span class="op">=</span>4 <span class="at">--time</span><span class="op">=</span>4:00:00 <span class="at">--pty</span> <span class="dt">\</span></span>
+<span id="cb3-2"><a aria-hidden="true" href="#cb3-2" tabindex="-1"></a>    <span class="at">--container-image</span><span class="op">=</span>nvcr.io/nvidia/cuda:13.1.1-runtime-ubuntu24.04 /bin/bash</span></code></pre></div>
+<p>The options from the <a href="https://github.com/NVIDIA/pyxis/blob/v0.24.0/README.md">Pyxis
+README</a> that most jobs use:</p>
+<table>
+<colgroup>
+<col style="width: 50%"/>
+<col style="width: 50%"/>
+</colgroup>
+<thead>
+<tr>
+<th>Option</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--container-image</code></td>
+<td>A registry image or the path of a SquashFS file on the compute
+node’s filesystem</td>
+</tr>
+<tr>
+<td><code>--container-mounts=SRC:DST[,...]</code></td>
+<td>Bind mounts from the host, for datasets, code and checkpoints</td>
+</tr>
+<tr>
+<td><code>--container-workdir</code></td>
+<td>Working directory inside the container</td>
+</tr>
+<tr>
+<td><code>--container-name</code></td>
+<td>Keeps the unpacked container on the node after the step ends. A
+later step in the same job with the same name reuses it and skips the
+import</td>
+</tr>
+<tr>
+<td><code>--container-save=PATH</code></td>
+<td>Writes the container’s state to a SquashFS file when the step
+ends</td>
+</tr>
+<tr>
+<td><code>--container-writable</code></td>
+<td>Makes the container filesystem writable</td>
+</tr>
+<tr>
+<td><code>--container-remap-root</code></td>
+<td>Maps the user to root inside the container, which lets
+<code>apt</code> and <code>pip</code> install into system paths. It
+grants no extra permissions on the host</td>
+</tr>
+<tr>
+<td><code>--container-unshare=net,ipc,uts</code></td>
+<td>Creates separate network, IPC or UTS namespaces for the
+container</td>
+</tr>
+</tbody>
+</table>
+<p>Unless <code>--container-mount-home</code> or
+<code>--no-container-mount-home</code> is given, the site’s Enroot
+configuration (<code>ENROOT_MOUNT_HOME</code>) decides whether the home
+directory is mounted. Exported host environment variables are set in the
+container, but a value that the image already sets takes precedence.</p>
+<h2 id="squashfs-files-and-job-start-time">SquashFS files and job start
+time</h2>
+<p>With a registry image, every node in the job imports the image when
+the step starts. Pyxis caches layers and shares them between users on a
+node, but a node without the layers in its cache downloads the full
+image, and every node still converts it. For a framework image of tens
+of gigabytes, this delays the start of every job, and an N-node job
+sends N downloads to the registry at once.</p>
+<p>Passing a SquashFS path to <code>--container-image</code> skips the
+download and the conversion. Each node reads the file from the shared
+filesystem and unpacks it. The cost moves from job start to a one-time
+import, and the user becomes responsible for where the file lives, which
+version it holds and when to delete it.</p>
+<h2 id="how-teams-build-and-share-images">How teams build and share
+images</h2>
+<p>The workflows below are listed from the most ad hoc to the most
+automated:</p>
+<ol type="1">
+<li><strong>A base image plus run-time installs.</strong> The job starts
+from a public framework image, mounts the team’s code and runs
+<code>pip install</code> in every job. No image is built, and every job
+repeats the installation and depends on the package index being
+reachable and unchanged. This is the workflow to avoid.</li>
+<li><strong>Saved SquashFS files.</strong> An interactive job starts
+from a base image with
+<code>--container-remap-root --container-writable</code>, installs the
+dependencies and ends with
+<code>--container-save=/shared/team/env.sqsh</code>. This is fast to
+produce, but the file records no build steps, so it is hard to reproduce
+or update.</li>
+<li><strong>Shared team images.</strong> One person maintains a few
+SquashFS files on the shared filesystem, and the team points
+<code>--container-image</code> at them. This avoids duplicate files and
+gives everyone the same environment, but it needs a convention for names
+and versions.</li>
+<li><strong>A local Docker build and a registry.</strong> A developer
+builds the image with a Dockerfile on a workstation, pushes it to a
+registry such as GitLab’s container registry, and imports it on the
+cluster with <code>enroot import</code>. The Dockerfile records the
+build, and the same image runs locally and on the cluster.</li>
+<li><strong>CI-built images.</strong> A CI pipeline builds and pushes an
+image for each merge request or commit. Each image tag then corresponds
+to a commit, and a job can name the exact code it runs.</li>
+</ol>
+<p>Workflows 4 and 5 still benefit from importing the image once into a
+SquashFS file on the shared filesystem, for the start-time reasons
+above.</p>
+<h2 id="references">References</h2>
+<ul>
+<li><a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/README.md">Enroot
+README, v4.2.1</a></li>
+<li><a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/doc/cmd/import.md">Enroot
+<code>import</code> documentation, v4.2.1</a></li>
+<li><a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/doc/configuration.md">Enroot
+configuration, v4.2.1</a></li>
+<li><a href="https://github.com/NVIDIA/pyxis/blob/v0.24.0/README.md">Pyxis
+README, v0.24.0</a></li>
+<li><a href="https://slurm.schedmd.com/spank.html">Slurm SPANK plugin
+documentation</a></li>
+</ul>
+    </div>
+    <hr/>
+    <p>If you found this useful, please cite this post using</p>
+    <blockquote class="blockquote-citation">
+        <p>Senthilkumar Gopal. (Dec 2026). Running Containers on Slurm with Enroot and Pyxis. sengopal.me. https://sengopal.me/posts/running-containers-on-slurm-with-enroot-and-pyxis</p>
+    </blockquote>
+    <p>or</p>
+    <div class="citation">
+        <pre class="citation">@article{gopal2026runningcontainers,
+  title   = {Running Containers on Slurm with Enroot and Pyxis},
+  author  = {Senthilkumar Gopal},
+  journal = {sengopal.me},
+  year    = {2026},
+  month   = {Dec},
+  url     = {https://sengopal.me/posts/running-containers-on-slurm-with-enroot-and-pyxis}
+}</pre>
+    </div>
+</article>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="container">
+<div class="text-center">
+    <ul class="list-inline mb-2">
+        <li class="list-inline-item"><a href="https://sengopal.me/archives">Archives</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/llm-inference.html">LLM-Inference</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/machine-learning.html">Machine-Learning</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/math.html">Math</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/neuron.html">Neuron</a></li>
+        <li class="list-inline-item"><a href="https://sengopal.me/category/systems.html">Systems</a></li>
+        <li class="list-inline-item"><a class="fas fa-rss footer-rss" href="https://sengopal.me/feeds/all.atom.xml" title="RSS feed"></a></li>
+    </ul>
+    <div><small class="text-muted">Views are my own, not my employer.</small></div>
+</div>    </div>
+  </footer>
+
+  <script type="text/javascript" src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.1/MathJax.js?config=TeX-AMS-MML_HTMLorMML" crossorigin="anonymous"></script>
+  <script>
+    document.querySelectorAll('a[href^="http"]').forEach(function (a) {
+      if (a.hostname !== location.hostname) { a.target = '_blank'; a.rel = 'noopener'; }
+    });
+  </script>
+</body>
+
+</html>

@@ -1,5 +1,186 @@
 <?xml version="1.0" encoding="utf-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom"><title>Senthilkumar Gopal</title><link href="https://sengopal.me/" rel="alternate"/><link href="https://sengopal.me/feeds/all.atom.xml" rel="self"/><id>https://sengopal.me/</id><updated>2025-11-24T00:00:00-08:00</updated><subtitle>Musings of a machine learning researcher, engineer and leader</subtitle><entry><title>End-to-End Latency Profiling on Neuron</title><link href="https://sengopal.me/posts/end-to-end-latency-profiling-on-neuron" rel="alternate"/><published>2025-11-24T00:00:00-08:00</published><updated>2025-11-24T00:00:00-08:00</updated><author><name>Senthilkumar Gopal</name></author><id>tag:sengopal.me,2025-11-24:/posts/end-to-end-latency-profiling-on-neuron</id><summary type="html">End-to-end profiling of LLM inference on Neuron at three levels, the PyTorch profiler on the host, the Neuron system profile across executions, and neuron-profile inside a single NEFF.</summary><content type="html">&lt;p&gt;Inference latency on Neuron can be measured at three levels. The
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Senthilkumar Gopal</title><link href="https://sengopal.me/" rel="alternate"/><link href="https://sengopal.me/feeds/all.atom.xml" rel="self"/><id>https://sengopal.me/</id><updated>2026-12-02T00:00:00-08:00</updated><subtitle>Musings of a machine learning researcher, engineer and leader</subtitle><entry><title>Running Containers on Slurm with Enroot and Pyxis</title><link href="https://sengopal.me/posts/running-containers-on-slurm-with-enroot-and-pyxis" rel="alternate"/><published>2026-12-02T00:00:00-08:00</published><updated>2026-12-02T00:00:00-08:00</updated><author><name>Senthilkumar Gopal</name></author><id>tag:sengopal.me,2026-12-02:/posts/running-containers-on-slurm-with-enroot-and-pyxis</id><summary type="html">How Enroot turns a Docker image into a SquashFS file and an unprivileged sandbox, how the Pyxis plugin runs Slurm job steps inside it, and the ways teams build and share the images.</summary><content type="html">&lt;p&gt;Many GPU clusters that run Slurm use two NVIDIA tools to run
+containerized jobs. &lt;a href="https://github.com/NVIDIA/enroot"&gt;Enroot&lt;/a&gt; imports a Docker
+image from a registry, converts it to a SquashFS file and starts an
+unprivileged sandbox from that file. &lt;a href="https://github.com/NVIDIA/pyxis"&gt;Pyxis&lt;/a&gt; is a Slurm plugin that
+does these steps for each job step, so a single &lt;code&gt;srun&lt;/code&gt; option
+runs a command inside an image:&lt;/p&gt;
+&lt;div class="sourceCode" id="cb1"&gt;&lt;pre class="sourceCode bash"&gt;&lt;code class="sourceCode bash"&gt;&lt;span id="cb1-1"&gt;&lt;a aria-hidden="true" href="#cb1-1" tabindex="-1"&gt;&lt;/a&gt;&lt;span class="ex"&gt;srun&lt;/span&gt; &lt;span class="at"&gt;--container-image&lt;/span&gt;&lt;span class="op"&gt;=&lt;/span&gt;nvcr.io/nvidia/pytorch:26.03-py3 python &lt;span class="at"&gt;-c&lt;/span&gt; &lt;span class="st"&gt;"import torch; print(torch.__version__)"&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;
+&lt;p&gt;This workflow differs from the two that most users bring to a
+cluster. Academic users tend to work on bare metal, with environment
+modules (Lmod) and conda environments, or with Apptainer (formerly
+Singularity) images. Software developers tend to use Docker, building
+and testing images locally and deploying them to Kubernetes. Enroot and
+Pyxis take Docker images as input but run them without a daemon, without
+root and with little isolation. The SquashFS files they produce are
+managed by hand, and where they live affects how fast a job starts.&lt;/p&gt;
+&lt;h2 id="enroot"&gt;Enroot&lt;/h2&gt;
+&lt;p&gt;The &lt;a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/README.md"&gt;Enroot
+README&lt;/a&gt; describes the tool as “an enhanced unprivileged
+&lt;code&gt;chroot(1)&lt;/code&gt;”. It uses the same kernel namespaces as other
+container runtimes, but by default it creates only a user namespace and
+a mount namespace. PID, network, IPC and UTS namespaces are optional
+&lt;code&gt;ENROOT_UNSHARE_*&lt;/code&gt; settings. A process inside an Enroot
+container sees the host’s network interfaces, processes and devices.
+Only the root filesystem is separate. On an HPC cluster this is usually
+the intent. A multi-node job needs the host’s InfiniBand or RoCE devices
+and its shared filesystems, and the extra isolation of a Docker
+container would get in the way of both.&lt;/p&gt;
+&lt;p&gt;Enroot works in three steps:&lt;/p&gt;
+&lt;div class="sourceCode" id="cb2"&gt;&lt;pre class="sourceCode bash"&gt;&lt;code class="sourceCode bash"&gt;&lt;span id="cb2-1"&gt;&lt;a aria-hidden="true" href="#cb2-1" tabindex="-1"&gt;&lt;/a&gt;&lt;span class="ex"&gt;enroot&lt;/span&gt; import &lt;span class="at"&gt;-o&lt;/span&gt; /path/to/nemo.sqsh docker://nvcr.io/nvidia/nemo:25.01&lt;/span&gt;
+&lt;span id="cb2-2"&gt;&lt;a aria-hidden="true" href="#cb2-2" tabindex="-1"&gt;&lt;/a&gt;&lt;span class="ex"&gt;enroot&lt;/span&gt; create &lt;span class="at"&gt;--name&lt;/span&gt; nemo /path/to/nemo.sqsh&lt;/span&gt;
+&lt;span id="cb2-3"&gt;&lt;a aria-hidden="true" href="#cb2-3" tabindex="-1"&gt;&lt;/a&gt;&lt;span class="ex"&gt;enroot&lt;/span&gt; start nemo python &lt;span class="at"&gt;-c&lt;/span&gt; &lt;span class="st"&gt;"import nemo"&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;
+&lt;p&gt;&lt;code&gt;import&lt;/code&gt; downloads the image layers from the registry and
+writes a single SquashFS file, a compressed read-only filesystem image.
+Without &lt;code&gt;-o&lt;/code&gt;, the file is named after the image, for example
+&lt;code&gt;nvidia+nemo+25.01.sqsh&lt;/code&gt;. &lt;code&gt;create&lt;/code&gt; unpacks the
+SquashFS file into a root filesystem under
+&lt;code&gt;$ENROOT_DATA_PATH&lt;/code&gt;, and &lt;code&gt;start&lt;/code&gt; runs a command
+with that root filesystem. Registry credentials go in
+&lt;code&gt;$ENROOT_CONFIG_PATH/.credentials&lt;/code&gt; in netrc format. For NGC,
+the &lt;a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/doc/cmd/import.md"&gt;import
+documentation&lt;/a&gt; lists two entries, one for &lt;code&gt;nvcr.io&lt;/code&gt; and
+one for &lt;code&gt;authn.nvidia.com&lt;/code&gt;.&lt;/p&gt;
+&lt;h3 id="image-references"&gt;Image references&lt;/h3&gt;
+&lt;p&gt;Before version 4.0.0, released in October 2025, Enroot required a
+&lt;code&gt;#&lt;/code&gt; between the registry and the image name:
+&lt;code&gt;docker://nvcr.io#nvidia/nemo:25.01&lt;/code&gt;. A reference without the
+&lt;code&gt;#&lt;/code&gt;, such as &lt;code&gt;docker://nvcr.io/nvidia/nemo:25.01&lt;/code&gt;,
+was read as an image on Docker Hub. Since 4.0.0, Enroot treats the first
+component of the path as a registry when it contains a dot or a colon,
+so Docker-style references work as well. Clusters with an older Enroot
+still need the &lt;code&gt;#&lt;/code&gt; form. In an &lt;code&gt;sbatch&lt;/code&gt; script,
+the &lt;code&gt;#&lt;/code&gt; has to be escaped as &lt;code&gt;\#&lt;/code&gt; inside an
+&lt;code&gt;#SBATCH&lt;/code&gt; line, because Slurm reads an unescaped
+&lt;code&gt;#&lt;/code&gt; as the start of a comment.&lt;/p&gt;
+&lt;h2 id="pyxis"&gt;Pyxis&lt;/h2&gt;
+&lt;p&gt;Pyxis is a &lt;a href="https://slurm.schedmd.com/spank.html"&gt;SPANK&lt;/a&gt;
+plugin. It adds &lt;code&gt;--container-*&lt;/code&gt; options to &lt;code&gt;srun&lt;/code&gt;,
+&lt;code&gt;salloc&lt;/code&gt; and &lt;code&gt;sbatch&lt;/code&gt;, and on each node it calls
+Enroot to import, create and start the container before the task runs.
+An interactive shell inside a CUDA image on one node with four GPUs:&lt;/p&gt;
+&lt;div class="sourceCode" id="cb3"&gt;&lt;pre class="sourceCode bash"&gt;&lt;code class="sourceCode bash"&gt;&lt;span id="cb3-1"&gt;&lt;a aria-hidden="true" href="#cb3-1" tabindex="-1"&gt;&lt;/a&gt;&lt;span class="ex"&gt;srun&lt;/span&gt; &lt;span class="at"&gt;-A&lt;/span&gt; &lt;span class="op"&gt;&amp;lt;&lt;/span&gt;account&lt;span class="op"&gt;&amp;gt;&lt;/span&gt; -p batch &lt;span class="at"&gt;-N1&lt;/span&gt; &lt;span class="at"&gt;--gpus&lt;/span&gt;&lt;span class="op"&gt;=&lt;/span&gt;4 &lt;span class="at"&gt;--time&lt;/span&gt;&lt;span class="op"&gt;=&lt;/span&gt;4:00:00 &lt;span class="at"&gt;--pty&lt;/span&gt; &lt;span class="dt"&gt;\&lt;/span&gt;&lt;/span&gt;
+&lt;span id="cb3-2"&gt;&lt;a aria-hidden="true" href="#cb3-2" tabindex="-1"&gt;&lt;/a&gt;    &lt;span class="at"&gt;--container-image&lt;/span&gt;&lt;span class="op"&gt;=&lt;/span&gt;nvcr.io/nvidia/cuda:13.1.1-runtime-ubuntu24.04 /bin/bash&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;
+&lt;p&gt;The options from the &lt;a href="https://github.com/NVIDIA/pyxis/blob/v0.24.0/README.md"&gt;Pyxis
+README&lt;/a&gt; that most jobs use:&lt;/p&gt;
+&lt;table&gt;
+&lt;colgroup&gt;
+&lt;col style="width: 50%"/&gt;
+&lt;col style="width: 50%"/&gt;
+&lt;/colgroup&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Option&lt;/th&gt;
+&lt;th&gt;Effect&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;--container-image&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;A registry image or the path of a SquashFS file on the compute
+node’s filesystem&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;--container-mounts=SRC:DST[,...]&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Bind mounts from the host, for datasets, code and checkpoints&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;--container-workdir&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Working directory inside the container&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;--container-name&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Keeps the unpacked container on the node after the step ends. A
+later step in the same job with the same name reuses it and skips the
+import&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;--container-save=PATH&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Writes the container’s state to a SquashFS file when the step
+ends&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;--container-writable&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Makes the container filesystem writable&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;--container-remap-root&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Maps the user to root inside the container, which lets
+&lt;code&gt;apt&lt;/code&gt; and &lt;code&gt;pip&lt;/code&gt; install into system paths. It
+grants no extra permissions on the host&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;--container-unshare=net,ipc,uts&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Creates separate network, IPC or UTS namespaces for the
+container&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;Unless &lt;code&gt;--container-mount-home&lt;/code&gt; or
+&lt;code&gt;--no-container-mount-home&lt;/code&gt; is given, the site’s Enroot
+configuration (&lt;code&gt;ENROOT_MOUNT_HOME&lt;/code&gt;) decides whether the home
+directory is mounted. Exported host environment variables are set in the
+container, but a value that the image already sets takes precedence.&lt;/p&gt;
+&lt;h2 id="squashfs-files-and-job-start-time"&gt;SquashFS files and job start
+time&lt;/h2&gt;
+&lt;p&gt;With a registry image, every node in the job imports the image when
+the step starts. Pyxis caches layers and shares them between users on a
+node, but a node without the layers in its cache downloads the full
+image, and every node still converts it. For a framework image of tens
+of gigabytes, this delays the start of every job, and an N-node job
+sends N downloads to the registry at once.&lt;/p&gt;
+&lt;p&gt;Passing a SquashFS path to &lt;code&gt;--container-image&lt;/code&gt; skips the
+download and the conversion. Each node reads the file from the shared
+filesystem and unpacks it. The cost moves from job start to a one-time
+import, and the user becomes responsible for where the file lives, which
+version it holds and when to delete it.&lt;/p&gt;
+&lt;h2 id="how-teams-build-and-share-images"&gt;How teams build and share
+images&lt;/h2&gt;
+&lt;p&gt;The workflows below are listed from the most ad hoc to the most
+automated:&lt;/p&gt;
+&lt;ol type="1"&gt;
+&lt;li&gt;&lt;strong&gt;A base image plus run-time installs.&lt;/strong&gt; The job starts
+from a public framework image, mounts the team’s code and runs
+&lt;code&gt;pip install&lt;/code&gt; in every job. No image is built, and every job
+repeats the installation and depends on the package index being
+reachable and unchanged. This is the workflow to avoid.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Saved SquashFS files.&lt;/strong&gt; An interactive job starts
+from a base image with
+&lt;code&gt;--container-remap-root --container-writable&lt;/code&gt;, installs the
+dependencies and ends with
+&lt;code&gt;--container-save=/shared/team/env.sqsh&lt;/code&gt;. This is fast to
+produce, but the file records no build steps, so it is hard to reproduce
+or update.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Shared team images.&lt;/strong&gt; One person maintains a few
+SquashFS files on the shared filesystem, and the team points
+&lt;code&gt;--container-image&lt;/code&gt; at them. This avoids duplicate files and
+gives everyone the same environment, but it needs a convention for names
+and versions.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;A local Docker build and a registry.&lt;/strong&gt; A developer
+builds the image with a Dockerfile on a workstation, pushes it to a
+registry such as GitLab’s container registry, and imports it on the
+cluster with &lt;code&gt;enroot import&lt;/code&gt;. The Dockerfile records the
+build, and the same image runs locally and on the cluster.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;CI-built images.&lt;/strong&gt; A CI pipeline builds and pushes an
+image for each merge request or commit. Each image tag then corresponds
+to a commit, and a job can name the exact code it runs.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;Workflows 4 and 5 still benefit from importing the image once into a
+SquashFS file on the shared filesystem, for the start-time reasons
+above.&lt;/p&gt;
+&lt;h2 id="references"&gt;References&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/README.md"&gt;Enroot
+README, v4.2.1&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/doc/cmd/import.md"&gt;Enroot
+&lt;code&gt;import&lt;/code&gt; documentation, v4.2.1&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://github.com/NVIDIA/enroot/blob/v4.2.1/doc/configuration.md"&gt;Enroot
+configuration, v4.2.1&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://github.com/NVIDIA/pyxis/blob/v0.24.0/README.md"&gt;Pyxis
+README, v0.24.0&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://slurm.schedmd.com/spank.html"&gt;Slurm SPANK plugin
+documentation&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;</content><category term="Systems"/><category term="slurm"/><category term="enroot"/><category term="pyxis"/><category term="containers"/><category term="hpc"/></entry><entry><title>End-to-End Latency Profiling on Neuron</title><link href="https://sengopal.me/posts/end-to-end-latency-profiling-on-neuron" rel="alternate"/><published>2025-11-24T00:00:00-08:00</published><updated>2025-11-24T00:00:00-08:00</updated><author><name>Senthilkumar Gopal</name></author><id>tag:sengopal.me,2025-11-24:/posts/end-to-end-latency-profiling-on-neuron</id><summary type="html">End-to-end profiling of LLM inference on Neuron at three levels, the PyTorch profiler on the host, the Neuron system profile across executions, and neuron-profile inside a single NEFF.</summary><content type="html">&lt;p&gt;Inference latency on Neuron can be measured at three levels. The
 PyTorch profiler records what the host CPU does, including framework
 code, input preparation, and the calls that dispatch work to the device.
 A Neuron system profile records runtime activity across the whole run,
@@ -1873,7 +2054,25 @@ installing packages before running experiments, one efficient approach
 is to create a batch script that performs all setup steps and then
 blocks by running &lt;code&gt;/bin/bash&lt;/code&gt;. This allows you to SSH or
 &lt;code&gt;srun&lt;/code&gt; into the node and continue your work interactively
-without leaving stray processes.&lt;/p&gt;</content><category term="Systems"/><category term="ml-code"/><category term="llm"/><category term="ml-acceleration"/><category term="slurm"/><category term="hpc-concepts"/></entry><entry><title>LLM Inference Systems</title><link href="https://sengopal.me/posts/llm-inference-systems" rel="alternate"/><published>2024-05-18T00:00:00-07:00</published><updated>2024-05-18T00:00:00-07:00</updated><author><name>Senthilkumar Gopal</name></author><id>tag:sengopal.me,2024-05-18:/posts/llm-inference-systems</id><summary type="html">A quick clarification between the terms - Triton, TensorRT, and TensorRT-LLM</summary><content type="html">&lt;p&gt;In my exploration of various inference systems, there is a general
+without leaving stray processes.&lt;/p&gt;
+&lt;h3 id="accounts-and-fair-share"&gt;Accounts and fair share&lt;/h3&gt;
+&lt;p&gt;Jobs are charged to a Slurm account, given with &lt;code&gt;-A&lt;/code&gt;. The
+accounts, partitions and QOS levels a user may submit to are listed
+by:&lt;/p&gt;
+&lt;div class="sourceCode" id="cb1"&gt;&lt;pre class="sourceCode bash"&gt;&lt;code class="sourceCode bash"&gt;&lt;span id="cb1-1"&gt;&lt;a aria-hidden="true" href="#cb1-1" tabindex="-1"&gt;&lt;/a&gt;&lt;span class="ex"&gt;sacctmgr&lt;/span&gt; show assoc user=&lt;span class="va"&gt;$USER&lt;/span&gt; format=Account%40,Partition%30,QOS%40&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;
+&lt;p&gt;When jobs wait in the queue, &lt;code&gt;sshare&lt;/code&gt; shows whether the
+cause is the user’s own recent usage or general load on the cluster:&lt;/p&gt;
+&lt;div class="sourceCode" id="cb2"&gt;&lt;pre class="sourceCode bash"&gt;&lt;code class="sourceCode bash"&gt;&lt;span id="cb2-1"&gt;&lt;a aria-hidden="true" href="#cb2-1" tabindex="-1"&gt;&lt;/a&gt;&lt;span class="ex"&gt;sshare&lt;/span&gt; &lt;span class="at"&gt;-U&lt;/span&gt; &lt;span class="at"&gt;-u&lt;/span&gt; &lt;span class="va"&gt;$USER&lt;/span&gt; &lt;span class="at"&gt;-l&lt;/span&gt; &lt;span class="at"&gt;-o&lt;/span&gt; Account%40,User,RawShares,NormShares,RawUsage,EffectvUsage,LevelFS,FairShare&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;
+&lt;p&gt;&lt;code&gt;NormShares&lt;/code&gt; is the user’s share of the account’s
+allocation, and &lt;code&gt;EffectvUsage&lt;/code&gt; is the user’s share of its
+recent usage. Under the &lt;a href="https://slurm.schedmd.com/fair_tree.html"&gt;Fair Tree algorithm&lt;/a&gt;,
+&lt;code&gt;LevelFS&lt;/code&gt; is the share divided by the usage, both normalized
+among the user’s siblings in the account tree, and it is infinite for a
+user with no recent usage. A value below 1 means the user has used more
+than their share, and the scheduler lowers the priority of their jobs. A
+value above 1 with jobs still pending means the cluster is busy.
+&lt;code&gt;FairShare&lt;/code&gt; is the resulting priority factor, between 0 and
+1.&lt;/p&gt;</content><category term="Systems"/><category term="ml-code"/><category term="llm"/><category term="ml-acceleration"/><category term="slurm"/><category term="hpc-concepts"/></entry><entry><title>LLM Inference Systems</title><link href="https://sengopal.me/posts/llm-inference-systems" rel="alternate"/><published>2024-05-18T00:00:00-07:00</published><updated>2024-05-18T00:00:00-07:00</updated><author><name>Senthilkumar Gopal</name></author><id>tag:sengopal.me,2024-05-18:/posts/llm-inference-systems</id><summary type="html">A quick clarification between the terms - Triton, TensorRT, and TensorRT-LLM</summary><content type="html">&lt;p&gt;In my exploration of various inference systems, there is a general
 confusion about Triton, TensorRT, and TensorRT-LLM. These are all
 related to optimizing and deploying machine learning models, but with
 different purposes and use cases, specifically what inputs and outputs
@@ -2555,10 +2754,10 @@ calls for a version that writes a CSV file:&lt;/p&gt;
 &lt;span id="cb6-8"&gt;&lt;a aria-hidden="true" href="#cb6-8" tabindex="-1"&gt;&lt;/a&gt;&lt;/span&gt;
 &lt;span id="cb6-9"&gt;&lt;a aria-hidden="true" href="#cb6-9" tabindex="-1"&gt;&lt;/a&gt;    write_to_csv(results)&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;
 &lt;p&gt;Output CSV:&lt;/p&gt;
-&lt;div class="sourceCode" id="cb7"&gt;&lt;pre class="sourceCode csv"&gt;&lt;code class="sourceCode csv"&gt;&lt;span id="cb7-1"&gt;&lt;a aria-hidden="true" href="#cb7-1" tabindex="-1"&gt;&lt;/a&gt;Param,Max Diff&lt;span class="va"&gt;,&lt;/span&gt;Min Diff&lt;span class="st"&gt;,&lt;/span&gt;Mean Diff&lt;span class="bu"&gt;,&lt;/span&gt;Std. Dev Diff&lt;/span&gt;
-&lt;span id="cb7-2"&gt;&lt;a aria-hidden="true" href="#cb7-2" tabindex="-1"&gt;&lt;/a&gt;layer_0_out,0.0078125&lt;span class="va"&gt;,&lt;/span&gt;0.0&lt;span class="st"&gt;,&lt;/span&gt;0.001234&lt;span class="bu"&gt;,&lt;/span&gt;0.000874&lt;/span&gt;
-&lt;span id="cb7-3"&gt;&lt;a aria-hidden="true" href="#cb7-3" tabindex="-1"&gt;&lt;/a&gt;layer_1_out,0.0107422&lt;span class="va"&gt;,&lt;/span&gt;0.0&lt;span class="st"&gt;,&lt;/span&gt;0.002145&lt;span class="bu"&gt;,&lt;/span&gt;0.001231&lt;/span&gt;
-&lt;span id="cb7-4"&gt;&lt;a aria-hidden="true" href="#cb7-4" tabindex="-1"&gt;&lt;/a&gt;layer_2_out,0.0146484&lt;span class="va"&gt;,&lt;/span&gt;0.0&lt;span class="st"&gt;,&lt;/span&gt;0.003012&lt;span class="bu"&gt;,&lt;/span&gt;0.001682&lt;/span&gt;
+&lt;div class="sourceCode" id="cb7"&gt;&lt;pre class="sourceCode csv"&gt;&lt;code class="sourceCode csv"&gt;&lt;span id="cb7-1"&gt;&lt;a aria-hidden="true" href="#cb7-1" tabindex="-1"&gt;&lt;/a&gt;Param,&lt;span class="va"&gt;Max Diff,&lt;/span&gt;&lt;span class="st"&gt;Min Diff,&lt;/span&gt;&lt;span class="bu"&gt;Mean Diff,&lt;/span&gt;&lt;span class="pp"&gt;Std. Dev Diff&lt;/span&gt;&lt;/span&gt;
+&lt;span id="cb7-2"&gt;&lt;a aria-hidden="true" href="#cb7-2" tabindex="-1"&gt;&lt;/a&gt;layer_0_out,&lt;span class="va"&gt;0.0078125,&lt;/span&gt;&lt;span class="st"&gt;0.0,&lt;/span&gt;&lt;span class="bu"&gt;0.001234,&lt;/span&gt;&lt;span class="pp"&gt;0.000874&lt;/span&gt;&lt;/span&gt;
+&lt;span id="cb7-3"&gt;&lt;a aria-hidden="true" href="#cb7-3" tabindex="-1"&gt;&lt;/a&gt;layer_1_out,&lt;span class="va"&gt;0.0107422,&lt;/span&gt;&lt;span class="st"&gt;0.0,&lt;/span&gt;&lt;span class="bu"&gt;0.002145,&lt;/span&gt;&lt;span class="pp"&gt;0.001231&lt;/span&gt;&lt;/span&gt;
+&lt;span id="cb7-4"&gt;&lt;a aria-hidden="true" href="#cb7-4" tabindex="-1"&gt;&lt;/a&gt;layer_2_out,&lt;span class="va"&gt;0.0146484,&lt;/span&gt;&lt;span class="st"&gt;0.0,&lt;/span&gt;&lt;span class="bu"&gt;0.003012,&lt;/span&gt;&lt;span class="pp"&gt;0.001682&lt;/span&gt;&lt;/span&gt;
 &lt;span id="cb7-5"&gt;&lt;a aria-hidden="true" href="#cb7-5" tabindex="-1"&gt;&lt;/a&gt;...&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;
 &lt;p&gt;Plotting these columns shows how the error grows from layer to layer,
 and the shape of the curve usually indicates the cause:&lt;/p&gt;
@@ -4887,7 +5086,7 @@ k is a natural number.&lt;/li&gt;
 &lt;h4 id="test-for-primality"&gt;Test for primality&lt;/h4&gt;
 &lt;p&gt;r is a prime number iff &lt;span class="math inline"&gt;&lt;em&gt;a&lt;/em&gt;&lt;sup&gt;(&lt;/sup&gt;&lt;em&gt;r&lt;/em&gt; − 1) ≡ 1 (mod  &lt;em&gt;r&lt;/em&gt;)&lt;/span&gt;
 for &lt;span class="math inline"&gt;1 ≤ &lt;em&gt;a&lt;/em&gt; ≤ &lt;em&gt;r&lt;/em&gt; − 1&lt;/span&gt;&lt;/p&gt;
-&lt;h4 id="question-what-is-222006-pmod-3"&gt;Question: What is &lt;span class="math inline"&gt;2&lt;sup&gt;2&lt;sup&gt;2006&lt;/sup&gt;&lt;/sup&gt; (mod  3)&lt;/span&gt;&lt;/h4&gt;
+&lt;h4 id="question-what-is-222006-pmod-3"&gt;Question: What is &lt;span class="math inline"&gt;2&lt;sup&gt;2&lt;/sup&gt;&lt;sup&gt;2&lt;/sup&gt;006 (mod  3)&lt;/span&gt;&lt;/h4&gt;
 &lt;p&gt;From Fermat’s little theorum we know that &lt;span class="math inline"&gt;&lt;em&gt;a&lt;/em&gt;&lt;sup&gt;(&lt;/sup&gt;&lt;em&gt;p&lt;/em&gt; − 1) ≡ 1 (mod  &lt;em&gt;p&lt;/em&gt;)&lt;/span&gt;
 if &lt;span class="math inline"&gt;&lt;em&gt;a&lt;/em&gt; (mod  &lt;em&gt;p&lt;/em&gt;) ≠ 0&lt;/span&gt;&lt;/p&gt;
 &lt;blockquote&gt;
@@ -4897,20 +5096,20 @@ if &lt;span class="math inline"&gt;&lt;em&gt;a&lt;/em&gt; (mod  &lt;em&gt;p&
 &lt;p&gt;&lt;span class="math inline"&gt;2&lt;sup&gt;(&lt;/sup&gt;3 − 1) ≡ 1 (mod  3)&lt;/span&gt;
 which becomes &lt;span class="math inline"&gt;2&lt;sup&gt;2&lt;/sup&gt; ≡ 1 (mod  3)&lt;/span&gt;&lt;/p&gt;
 &lt;p&gt;which means&lt;/p&gt;
-&lt;p&gt;&lt;span class="math inline"&gt;2&lt;sup&gt;(&lt;/sup&gt;2&lt;sup&gt;2006&lt;/sup&gt;) ≡ 1 (mod  3)&lt;/span&gt;
-i.e., &lt;span class="math inline"&gt;(2&lt;sup&gt;2&lt;/sup&gt;)&lt;sup&gt;2&lt;sup&gt;2005&lt;/sup&gt;&lt;/sup&gt; ≡ 1&lt;sup&gt;(&lt;/sup&gt;2&lt;sup&gt;2005&lt;/sup&gt;) (mod  3)&lt;/span&gt;&lt;/p&gt;
-&lt;p&gt;So, the solution is &lt;span class="math inline"&gt;2&lt;sup&gt;2&lt;sup&gt;2006&lt;/sup&gt;&lt;/sup&gt; (mod  3) ≡ 1 (mod  3)&lt;/span&gt;&lt;/p&gt;
+&lt;p&gt;&lt;span class="math inline"&gt;2&lt;sup&gt;(&lt;/sup&gt;2&lt;sup&gt;2&lt;/sup&gt;006) ≡ 1 (mod  3)&lt;/span&gt;
+i.e., &lt;span class="math inline"&gt;(2&lt;sup&gt;2&lt;/sup&gt;)&lt;sup&gt;2&lt;/sup&gt;&lt;sup&gt;2&lt;/sup&gt;005 ≡ 1&lt;sup&gt;(&lt;/sup&gt;2&lt;sup&gt;2&lt;/sup&gt;005) (mod  3)&lt;/span&gt;&lt;/p&gt;
+&lt;p&gt;So, the solution is &lt;span class="math inline"&gt;2&lt;sup&gt;2&lt;/sup&gt;&lt;sup&gt;2&lt;/sup&gt;006 (mod  3) ≡ 1 (mod  3)&lt;/span&gt;&lt;/p&gt;
 &lt;h4 id="question-is-the-difference-between-530000-and-6123456-divisible-by-31"&gt;Question:
-Is the difference between &lt;span class="math inline"&gt;5&lt;sup&gt;30000&lt;/sup&gt;&lt;/span&gt; and &lt;span class="math inline"&gt;6&lt;sup&gt;123456&lt;/sup&gt;&lt;/span&gt; divisible by 31&lt;/h4&gt;
+Is the difference between &lt;span class="math inline"&gt;5&lt;sup&gt;3&lt;/sup&gt;0000&lt;/span&gt; and &lt;span class="math inline"&gt;6&lt;sup&gt;1&lt;/sup&gt;23456&lt;/span&gt; divisible by 31&lt;/h4&gt;
 &lt;p&gt;From Fermat’s little theorum we know that &lt;span class="math inline"&gt;&lt;em&gt;a&lt;/em&gt;&lt;sup&gt;(&lt;/sup&gt;&lt;em&gt;p&lt;/em&gt; − 1)&lt;em&gt;k&lt;/em&gt; ≡ 1 (mod  &lt;em&gt;p&lt;/em&gt;)&lt;/span&gt;
 if &lt;span class="math inline"&gt;&lt;em&gt;a&lt;/em&gt; (mod  &lt;em&gt;p&lt;/em&gt;) ≠ 0&lt;/span&gt; and
 k is a natural number.&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;The trick here is to make the power same as &lt;span class="math inline"&gt;(&lt;em&gt;p&lt;/em&gt; − 1)&lt;/span&gt;&lt;/p&gt;
 &lt;/blockquote&gt;
-&lt;p&gt;we know that, &lt;span class="math inline"&gt;5&lt;sup&gt;(&lt;/sup&gt;31 − 1)&lt;sup&gt;1000&lt;/sup&gt; = (5&lt;sup&gt;30&lt;/sup&gt;)&lt;sup&gt;1000&lt;/sup&gt;&lt;/span&gt;&lt;/p&gt;
+&lt;p&gt;we know that, &lt;span class="math inline"&gt;5&lt;sup&gt;(&lt;/sup&gt;31 − 1)&lt;sup&gt;1&lt;/sup&gt;000 = (5&lt;sup&gt;3&lt;/sup&gt;0)&lt;sup&gt;1&lt;/sup&gt;000&lt;/span&gt;&lt;/p&gt;
 &lt;p&gt;Rewriting the modular equation similar to Fermat’s little theorum
-&lt;span class="math inline"&gt;(5&lt;sup&gt;30&lt;/sup&gt;)&lt;sup&gt;1000&lt;/sup&gt; ≡ 1 (mod  31)&lt;/span&gt;&lt;/p&gt;
+&lt;span class="math inline"&gt;(5&lt;sup&gt;3&lt;/sup&gt;0)&lt;sup&gt;1&lt;/sup&gt;000 ≡ 1 (mod  31)&lt;/span&gt;&lt;/p&gt;
 &lt;p&gt;For the second part, dividing 12346 by 30 gives a reminder of 6 and a
 divisor of 4115. So the second part of the equation can be rewritten as,
 &lt;span class="math inline"&gt;6123456 = (6&lt;sup&gt;6&lt;/sup&gt;)(6&lt;sup&gt;30&lt;/sup&gt;)&lt;sup&gt;4115&lt;/sup&gt;&lt;/span&gt;&lt;/p&gt;
@@ -4921,7 +5120,7 @@ divisor of 4115. So the second part of the equation can be rewritten as,
 &lt;p&gt;&lt;span class="math inline"&gt;6&lt;sup&gt;6&lt;/sup&gt; ≡ (5)(5)(5) (mod  31)&lt;/span&gt;&lt;/p&gt;
 &lt;p&gt;&lt;span class="math inline"&gt;6&lt;sup&gt;6&lt;/sup&gt; ≡ 125 (mod  31)&lt;/span&gt;&lt;/p&gt;
 &lt;p&gt;&lt;span class="math inline"&gt;6&lt;sup&gt;6&lt;/sup&gt; ≡ 1 (mod  31)&lt;/span&gt;&lt;/p&gt;
-&lt;p&gt;So the difference between &lt;span class="math inline"&gt;5&lt;sup&gt;30000&lt;/sup&gt;&lt;/span&gt; and &lt;span class="math inline"&gt;6&lt;sup&gt;123456&lt;/sup&gt;&lt;/span&gt; being divisible by 31 is
+&lt;p&gt;So the difference between &lt;span class="math inline"&gt;5&lt;sup&gt;3&lt;/sup&gt;0000&lt;/span&gt; and &lt;span class="math inline"&gt;6&lt;sup&gt;1&lt;/sup&gt;23456&lt;/span&gt; being divisible by 31 is
 simply written as, &lt;span class="math inline"&gt;1 (mod  31) − 1 (mod  31) = 0 (mod  31)&lt;/span&gt; which
 implies that it is indeed divisible by 31.&lt;/p&gt;</content><category term="Math"/><category term="math"/><category term="fermat"/><category term="modular-arithmetic"/><category term="algorithms"/><category term="learning"/></entry><entry><title>Steps for secure Android Application development</title><link href="https://sengopal.me/posts/steps-for-secure-android-application-development" rel="alternate"/><published>2015-03-22T00:00:00-07:00</published><updated>2015-03-22T00:00:00-07:00</updated><author><name>Senthilkumar Gopal</name></author><id>tag:sengopal.me,2015-03-22:/posts/steps-for-secure-android-application-development</id><summary type="html">In a recent working session, some of the best practices for a secure Android application development were discussed. Following were some of the important aspects of the discussion. Other the usual standards of securing the APK and securing the server-side components, some of the development and secure coding practices are listed in this post.</summary><content type="html">&lt;p&gt;In a recent working session, some of the best practices for a secure
 Android application development were discussed. Following were some of
